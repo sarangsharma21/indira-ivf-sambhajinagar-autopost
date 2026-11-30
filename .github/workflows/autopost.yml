@@ -1,0 +1,96 @@
+name: Indira IVF 3-Day FB & IG Auto-Poster
+
+on:
+  schedule:
+    # Runs daily at 04:30 UTC (10:00 AM IST); scripts/autopost.py enforces the exact 3-day interval.
+    - cron: '30 4 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run only (validate without publishing)'
+        required: true
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
+      force:
+        description: 'Bypass 3-day wait and post immediately'
+        required: true
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
+      post_id:
+        description: 'Optional specific post ID (01..50, leave blank for next pending)'
+        required: false
+        default: ''
+        type: string
+      platform:
+        description: 'Target platform(s)'
+        required: true
+        default: 'both'
+        type: choice
+        options:
+          - 'both'
+          - 'facebook'
+          - 'instagram'
+
+permissions:
+  contents: write
+
+jobs:
+  publish-post:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install --no-cache-dir -r requirements.txt
+
+      - name: Run 3-Day Auto-Poster (Facebook Page & Instagram)
+        id: autopost
+        env:
+          FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
+          FB_PAGE_ACCESS_TOKEN: ${{ secrets.FB_PAGE_ACCESS_TOKEN }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          PUBLIC_MEDIA_BASE_URL: ${{ vars.PUBLIC_MEDIA_BASE_URL }}
+          POST_INTERVAL_DAYS: '3'
+        run: |
+          ARGS=""
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            if [ "${{ inputs.dry_run }}" = "true" ]; then
+              ARGS="$ARGS --dry-run"
+            fi
+            if [ "${{ inputs.force }}" = "true" ]; then
+              ARGS="$ARGS --force"
+            fi
+            if [ -n "${{ inputs.post_id }}" ]; then
+              ARGS="$ARGS --post-id ${{ inputs.post_id }}"
+            fi
+            if [ -n "${{ inputs.platform }}" ]; then
+              ARGS="$ARGS --platform ${{ inputs.platform }}"
+            fi
+          fi
+          python scripts/autopost.py $ARGS
+
+      - name: Save updated queue state
+        if: always()
+        run: |
+          git config --global user.name "Indira IVF Auto-Poster"
+          git config --global user.email "actions@users.noreply.github.com"
+          git add queue.json
+          if ! git diff --staged --quiet; then
+            git commit -m "Update autopost queue state [skip ci]"
+            git push
+          fi
